@@ -7,10 +7,10 @@ about what it accepts. This is a pipeline of named clauses instead, `where`,
 `select`, `sort`, `limit`, and one aggregation form, which is small enough to
 specify completely on one screen and to implement without a parser generator.
 
-Everything streams. A row is read, tested, projected and written before the
-next is read, so a file larger than memory costs the same as a small one. The
-two clauses that cannot stream, `sort` and the aggregations, say so by
-buffering, and they are the only places memory grows with input size.
+Filtering streams: a row is read, tested, projected and written before the next
+is read, so a filtered query over a file larger than memory costs the same as a
+small one. `sort` and the aggregations cannot stream; they hold rows, and they
+are where memory grows with input size.
 """
 
 from __future__ import annotations
