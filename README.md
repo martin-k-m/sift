@@ -1,20 +1,22 @@
 # sift
 
+**sift is a command line tool that filters, sorts and summarises CSV and JSONL files, in pure Python with no dependencies. Filtering streams row by row.**
+
 [![CI](https://github.com/martin-k-m/sift/actions/workflows/ci.yml/badge.svg)](https://github.com/martin-k-m/sift/actions/workflows/ci.yml)
-[![Python](https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Query CSV and JSONL from the terminal. Filtering streams row by row. Zero dependencies, pure stdlib.
+![Terminal session: a filtered and sorted query, a grouped average, a regex match written as JSONL, and a clear error for a misspelled column](docs/img/query.png)
 
-Not on PyPI yet. Install from the repository:
+*Real output from sift installed from this repository.*
+
+## Quick start
+
+You need Python 3.9 or newer. sift is not on PyPI yet, so install it from the repository:
 
 ```bash
 pip install git+https://github.com/martin-k-m/sift
 ```
 
-The distribution will be `sift-query` when it is published, because `sift` is
-taken. The command, the import and the repository stay `sift`; only the string
-after `pip install` will differ.
+The distribution will be `sift-query` when it is published, because `sift` is taken. The command, the import and the repository stay `sift`.
 
 ```bash
 sift sales.csv --where "price > 100" --select name,price --sort price --desc
@@ -24,113 +26,120 @@ sift events.jsonl --where 'level == error' --limit 20 --to json
 cat sales.csv | sift --where "name ~ ^A" --select name
 ```
 
-## Why not SQL
+## The clauses
 
-SQL over a single file needs a parser, a planner and a type system to deserve
-the name. Anything less is a dialect that lies about what it accepts, you type
-a `JOIN` or a window function, and it fails somewhere unhelpful.
-
-`sift` is a pipeline of named clauses instead. There are five, they are listed
-below in full, and there is nothing else to discover.
+There are five, and there is nothing else to discover.
 
 | Clause | Does |
 | --- | --- |
-| `--where` | keep rows matching a comparison; repeat for AND |
-| `--select` | keep and order columns |
-| `--sort` / `--desc` | order by a column |
-| `--limit` | stop after N rows; with `--sort`, keep the top N without holding the file |
-| `--agg` / `--group-by` | `count()`, `sum`, `min`, `max`, `avg`, `median`, `distinct`, `pN`; repeat `--agg` for several at once |
+| `--where` | Keep rows matching a comparison. Repeat for AND |
+| `--select` | Keep and order columns |
+| `--sort`, `--desc` | Order by a column |
+| `--limit` | Stop after N rows. With `--sort`, keep the top N without holding the file |
+| `--agg`, `--group-by` | `count()`, `sum`, `min`, `max`, `avg`, `median`, `distinct`, `pN`. Repeat `--agg` for several at once |
 
-Comparisons: `=` `==` `!=` `>` `<` `>=` `<=`, and `~` for a regular expression
-match, `!~` for one that does not match.
+Comparisons are `=` `==` `!=` `>` `<` `>=` `<=`, plus `~` for a regular expression match and `!~` for no match.
 
-## Percentiles
+Why not SQL: SQL over one file needs a parser, a planner and a type system to deserve the name. A partial dialect surprises you, because you type a `JOIN` or a window function and it fails somewhere unhelpful.
 
-`pN(col)` takes any percentile, so `p95`, `p99` and `p1` all work rather than a
-fixed handful someone else picked. `median` is `p50`.
+## How it works
 
-There is no single definition of a percentile, there are at least nine, and
-they disagree on small inputs. `sift` uses linear interpolation between ranks,
-which is what numpy, pandas and Excel's `PERCENTILE` all default to, so a
-number from here matches the number you get when you check it somewhere else.
+```mermaid
+flowchart LR
+    IN["read CSV, JSONL or JSON<br/>io.py"] --> W["--where"]
+    W --> Q{"--agg?"}
+    Q -->|yes| AG["keep every matching row,<br/>then group and reduce"]
+    Q -->|no| SEL["--select"]
+    SEL --> S{"--sort?"}
+    S -->|no| LIM["--limit stops reading"]
+    S -->|"with --limit N"| HEAP["hold the best N rows"]
+    S -->|"without --limit"| ALL["hold every row and sort"]
+    AG --> OUT["write CSV, JSONL or JSON<br/>io.py"]
+    LIM --> OUT
+    HEAP --> OUT
+    ALL --> OUT
+```
 
-## What it does about CSV having no types
+The query engine is [`sift/query.py`](sift/query.py), the aggregates are in [`sift/aggregate.py`](sift/aggregate.py), and reading and writing are in [`sift/io.py`](sift/io.py).
 
-CSV fields are text, so a naive tool compares `"9" > "100"` as strings and
-returns the wrong rows. `sift` reads a field as a number when it plainly is
-one, which makes `--where "price > 100"` and `--sort price` mean what they look
-like.
+## What streams and what does not
 
-Two deliberate exceptions:
+With `--where`, `--select` and `--limit`, a row is read, tested, projected and written before the next is read. A file larger than memory costs the same as a small one, and `sift big.csv --limit 10` stops reading after ten rows.
 
-- **Leading zeros stay text.** `007` is an identifier far more often than it is
-  seven, and coercing it loses the thing that made it a key.
-- **Mixed columns filter rather than fail.** Comparing `> 6` against `"abc"` is
-  false, not an error. Real columns have blanks and labels in them, and
-  refusing to run is worse than excluding the row.
+These cannot stream, so memory grows with the input:
 
-Aggregates skip blanks and non-numbers for the same reason: `avg(price)` over a
-column with one empty cell should be the average of the rest, not a crash.
+- `--sort`, because the last row read can be the first row out. With `--limit N` it keeps only N rows.
+- `--agg`, with or without `--group-by`, which keeps every row that passes `--where` until the input ends.
+- `--from json` and `--to json`, which read or write the array in one piece. Use JSONL or CSV for large files.
 
-## Streaming
+Peak memory, measured with `tracemalloc` by [`benchmarks/bench.py`](benchmarks/bench.py):
 
-With `--where`, `--select` and `--limit`, a row is read, tested, projected and
-written before the next is read, so a file larger than memory costs the same as a
-small one, and `sift big.csv --limit 10` stops reading after ten rows rather than
-after the file.
+| Query | 500,000 rows | 2,000,000 rows |
+|---|---:|---:|
+| `--where`, `--select`, `--limit 10` | 0.15 MB | 0.15 MB |
+| `--sort price --limit 10` | 0.14 MB | 0.14 MB |
+| `--sort price` | 237 MB | 949 MB |
+| `--agg avg(price) --group-by category` | 192 MB | 768 MB |
 
-Some things cannot stream, and are where memory grows with input:
+The method and run times are in [benchmarks/RESULTS.md](benchmarks/RESULTS.md).
 
-- `--sort`, because the last row read can be the first row out. `--sort` *with*
-  `--limit N` is the exception: only the best N rows seen so far can still be in
-  the answer, so it keeps N rows and not the file;
-- `--agg`, with or without `--group-by`, which keeps every row that passes
-  `--where` until the input ends;
-- `--from json` and `--to json`, which read or write the array in one piece. Use
-  JSONL or CSV where the file is large.
+## Types, percentiles and formats
 
-## Formats
+**CSV has no types,** so a naive tool compares `"9" > "100"` as text and returns the wrong rows. sift reads a field as a number when it plainly is one. Two exceptions are deliberate:
 
-Input is inferred from the extension and overridden with `--from`; output is
-`--to`, defaulting to CSV. Both ends support `csv`, `jsonl` and `json`, so
-`sift` doubles as a converter:
+- **Leading zeros stay text.** `007` is far more often an identifier than the number seven.
+- **Mixed columns filter instead of failing.** `> 6` against `abc` is false, not an error.
+
+Aggregates skip blanks and values that are not numbers, so `avg(price)` over a column with one empty cell is the average of the rest.
+
+**Percentiles.** `pN(col)` takes any percentile, such as `p95`, `p99` or `p1`, and `median` is `p50`. There are at least nine definitions of a percentile and they disagree on small inputs. sift uses linear interpolation between ranks, the default in numpy and pandas and the method of Excel's `PERCENTILE`.
+
+**Formats.** Input is chosen by the file extension, or by `--from`. Output is `--to`, CSV by default. Both support `csv`, `jsonl` and `json`, so sift also converts:
 
 ```bash
 sift data.csv --to jsonl > data.jsonl
 ```
 
-Input is read as UTF-8, tolerating the byte order mark Excel writes, so an
-Excel export is queryable by its first column rather than by a name with an
-invisible character on the front. For the exports that are not UTF-8 at all,
-`--encoding cp1252` or `--encoding latin-1`; the error message says so when it
-happens.
+Input is read as UTF-8, and the byte order mark that Excel writes is accepted. For other encodings use `--encoding cp1252` or `--encoding latin-1`. The error message says so when it happens. Piping into `head` closes the pipe early, and sift exits quietly.
 
-Piping into `head` closes the pipe early; that is the pipeline working, so
-`sift` exits quietly rather than reporting a broken pipe.
+**Exit codes.** `0` success, `1` an input or file problem, `2` a query that could not be understood.
 
-The streaming claim is measured, not asserted: a `--where --limit` query holds a
-flat **0.15 MB** whether the file is 500k or 2M rows, while a bare `--sort` grows
-from 237 MB to 949 MB over the same inputs. `--sort price --limit 10` used to pay
-that same 949 MB and now holds a flat **0.14 MB**. See
-[benchmarks/RESULTS.md](benchmarks/RESULTS.md).
+## How it was tested
 
-## Exit codes
+| What | Result |
+|---|---|
+| Full suite | 73 tests pass |
+| Comparison with SQLite (`tests/test_differential.py`) | 200 seeded random queries, the same rows from both |
+| Memory | Tests assert the gap between a full sort and `--sort` with `--limit` |
+| Platforms | CI runs the tests on Linux and Windows, on Python 3.9 and 3.15, and lints with `ruff` |
 
-`0` success · `1` an input or file problem · `2` a query that could not be
-understood, with the reason and the columns that do exist.
+The count was run on Linux with Python 3.13 at commit `b462fa2`. The SQLite comparison covers filtering, column selection and one grouped aggregate (`count`, `sum`, `avg`, `min`, `max`). It does not generate sorts or limits.
+
+```bash
+pip install --group dev
+python -m pytest
+```
+
+## Limits
+
+- One file at a time. There are no joins.
+- `--where` clauses are joined with AND. There is no OR.
+- `--sort` takes one column, and it must be one that `--select` keeps.
+- With `--agg`, the `--select`, `--sort`, `--desc` and `--limit` options are ignored without a warning.
+- A regular expression that contains `=`, `<` or `>` is read as a comparison and fails.
+- A value with a leading zero, such as `05`, is text, so `sum` and `avg` skip it.
+- An empty result writes nothing, not even a CSV header.
+- Values read from CSV are written to JSON as strings.
 
 ## Related
 
-Four small tools that each do one thing to a table of data, and are written to
-be read rather than to compete with DuckDB:
+Four small tools that each do one thing to a table of data:
 
-- [csvpeek](https://github.com/martin-k-m/csvpeek) profiles a file: column
-  types, null counts, distributions.
-- **sift** queries one: filter, sort, aggregate, in one pass where it can.
-- [drift](https://github.com/martin-k-m/drift) diffs two of them, in Rust.
-- [quarry](https://github.com/martin-k-m/quarry) is the long way round, a
-  hand-written SQL parser and executor meant to be read.
+- [csvpeek](https://github.com/martin-k-m/csvpeek) profiles a file: column types, null counts, statistics.
+- **sift** queries one: filter, sort, aggregate. Filtering streams row by row.
+- [drift](https://github.com/martin-k-m/drift) compares two of them, in Rust.
+- [quarry](https://github.com/martin-k-m/quarry) is a hand-written SQL parser and executor, meant to be read.
 
 ## License
 
-MIT
+[MIT](LICENSE)
