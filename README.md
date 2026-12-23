@@ -1,5 +1,7 @@
 # sift
 
+Built with Claude Code under Martin Muskov's direction.
+
 **sift is a command line tool that filters, sorts and summarises CSV and JSONL files, in pure Python with no dependencies. Filtering streams row by row.**
 
 [![CI](https://github.com/martin-k-m/sift/actions/workflows/ci.yml/badge.svg)](https://github.com/martin-k-m/sift/actions/workflows/ci.yml)
@@ -138,7 +140,7 @@ Four small tools that each do one thing to a table of data:
 - [csvpeek](https://github.com/martin-k-m/csvpeek) profiles a file: column types, null counts, statistics.
 - **sift** queries one: filter, sort, aggregate. Filtering streams row by row.
 - [drift](https://github.com/martin-k-m/drift) compares two of them, in Rust.
-- [quarry](https://github.com/martin-k-m/quarry) is a hand-written SQL parser and executor, meant to be read.
+- [quarry](https://github.com/martin-k-m/quarry) is a SQL parser and executor, meant to be read.
 
 ## License
 
