@@ -4,7 +4,7 @@
 [![Python](https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Query CSV and JSONL from the terminal. Streaming, zero dependencies, pure stdlib.
+Query CSV and JSONL from the terminal. Filtering streams row by row. Zero dependencies, pure stdlib.
 
 Not on PyPI yet. Install from the repository:
 
@@ -74,19 +74,20 @@ column with one empty cell should be the average of the rest, not a crash.
 
 ## Streaming
 
-A row is read, tested, projected and written before the next is read, so a file
-larger than memory costs the same as a small one, and `sift big.csv --limit 10`
-stops reading after ten rows rather than after the file.
+With `--where`, `--select` and `--limit`, a row is read, tested, projected and
+written before the next is read, so a file larger than memory costs the same as a
+small one, and `sift big.csv --limit 10` stops reading after ten rows rather than
+after the file.
 
-Three things cannot stream, and are the only places memory grows with input:
+Some things cannot stream, and are where memory grows with input:
 
 - `--sort`, because the last row read can be the first row out. `--sort` *with*
   `--limit N` is the exception: only the best N rows seen so far can still be in
   the answer, so it keeps N rows and not the file;
-- `--group-by`, which holds one bucket per distinct key, bounded by
-  cardinality, not by row count;
-- reading `--from json`, because an array's shape is only known at its closing
-  bracket. Use JSONL where the file is large.
+- `--agg`, with or without `--group-by`, which keeps every row that passes
+  `--where` until the input ends;
+- `--from json` and `--to json`, which read or write the array in one piece. Use
+  JSONL or CSV where the file is large.
 
 ## Formats
 

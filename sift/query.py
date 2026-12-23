@@ -214,9 +214,8 @@ def _aggregate(rows: Iterable[Row], q: Query) -> Iterator[Row]:
 
     Rows are buffered rather than per-aggregate value lists, because several
     aggregates over different columns would otherwise need one list each and
-    the row is the thing they all read from. Grouped, this is bounded by the
-    key cardinality; ungrouped it holds the input, which is the same cost the
-    single-aggregate version paid.
+    the row is the thing they all read from. Grouped or not, this holds every
+    row that reached the aggregate step until the input ends.
     """
     labels = [f"{fn}({col})" for fn, col in q.aggregates]
 
