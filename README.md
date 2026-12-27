@@ -15,10 +15,12 @@ Built with Claude Code under Martin Muskov's direction.
 You need Python 3.9 or newer. sift is not on PyPI yet, so install it from the repository:
 
 ```bash
-python3 -m venv .venv              # Windows: py -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python3 -m venv .venv
+source .venv/bin/activate
 pip install git+https://github.com/martin-k-m/sift
 ```
+
+On Windows, the first two lines are `py -m venv .venv` and `.venv\Scripts\activate`.
 
 The first two lines give sift its own Python environment. Without them, Homebrew Python on a Mac and recent Ubuntu refuse the install with `externally-managed-environment`. On Ubuntu, if the first line fails, run `sudo apt install python3-venv` and try it again.
 
