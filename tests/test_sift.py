@@ -204,13 +204,20 @@ def test_cli_deeply_nested_json_is_a_message(tmp_path, capsys):
 
 
 def test_cli_without_a_file_or_a_pipe_does_not_wait(monkeypatch, capsys):
-    class Terminal(_io.StringIO):
-        def isatty(self):
-            return True
-
-    monkeypatch.setattr(sys, "stdin", Terminal())
+    monkeypatch.setattr("sift.cli._is_typed_input", lambda: True)
     assert main([]) == 2
     assert "no input" in capsys.readouterr().err
+
+
+def test_cli_reads_the_null_device_as_empty_input():
+    # A real process, because Windows reports NUL as a terminal.
+    done = subprocess.run(
+        [sys.executable, "-m", "sift.cli", "--agg", "count()"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode, done.stdout.split()) == (0, ["count(*)", "0"]), done.stderr
 
 
 # --- percentiles, median, distinct, and several aggregates at once -----------

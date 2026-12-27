@@ -15,12 +15,12 @@ Built with Claude Code under Martin Muskov's direction.
 You need Python 3.9 or newer. sift is not on PyPI yet, so install it from the repository:
 
 ```bash
-python3 -m venv .venv
+python3 -m venv .venv              # Windows: py -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install git+https://github.com/martin-k-m/sift
 ```
 
-The first two lines give sift its own Python environment. Without them, Homebrew Python on a Mac and recent Ubuntu refuse the install with `externally-managed-environment`.
+The first two lines give sift its own Python environment. Without them, Homebrew Python on a Mac and recent Ubuntu refuse the install with `externally-managed-environment`. On Ubuntu, if the first line fails, run `sudo apt install python3-venv` and try it again.
 
 The distribution will be `sift-query` when it is published, because `sift` is taken. The command, the import and the repository stay `sift`.
 
@@ -152,7 +152,7 @@ Input is read as UTF-8, and the byte order mark that Excel writes is accepted. F
 
 | What | Result |
 |---|---|
-| Full suite | 114 tests pass |
+| Full suite | 115 tests pass |
 | Comparison with SQLite (`tests/test_differential.py`) | 200 seeded random queries, the same rows from both |
 | Memory | Tests assert the gap between a full sort and `--sort` with `--limit` |
 | Platforms | CI runs the tests on Linux and Windows, on Python 3.9 and 3.15, and lints with `ruff` |

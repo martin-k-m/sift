@@ -44,6 +44,21 @@ def _discard_stdout() -> None:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 
 
+def _is_typed_input() -> bool:
+    """Is standard input a person at a keyboard, with nothing piped or redirected?"""
+    if not sys.stdin.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    # Windows calls NUL a terminal too. Only a real console has a console mode.
+    import ctypes
+    import msvcrt
+
+    mode = ctypes.c_ulong()
+    handle = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno()))
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="sift",
@@ -108,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"sift: --sort column {q.sort_by!r} must also be in --select", file=sys.stderr)
         return 2
 
-    if args.file is None and sys.stdin.isatty():
+    if args.file is None and _is_typed_input():
         # Otherwise sift sits silently waiting for rows to be typed.
         print("sift: no input. Name a file or pipe rows in; see sift --help", file=sys.stderr)
         return 2
