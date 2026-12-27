@@ -100,7 +100,10 @@ def read(stream: IO[str], fmt: str) -> Iterator[Row]:
     elif fmt == "json":
         # The one format that cannot stream: an array's shape is only known at
         # its closing bracket. Read whole, and say so in the docs.
-        data = json.load(stream)
+        try:
+            data = json.load(stream)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"line {e.lineno} is not valid JSON: {e.msg}") from None
         if not isinstance(data, list):
             raise ValueError("expected a JSON array of objects")
         for i, obj in enumerate(data):

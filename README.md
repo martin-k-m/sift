@@ -15,8 +15,14 @@ Built with Claude Code under Martin Muskov's direction.
 You need Python 3.9 or newer. sift is not on PyPI yet, so install it from the repository:
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
 pip install git+https://github.com/martin-k-m/sift
 ```
+
+On Windows, the first two lines are `py -m venv .venv` and `.venv\Scripts\activate`.
+
+The first two lines give sift its own Python environment. Without them, Homebrew Python on a Mac and recent Ubuntu refuse the install with `externally-managed-environment`. On Ubuntu, if the first line fails, run `sudo apt install python3-venv` and try it again.
 
 The distribution will be `sift-query` when it is published, because `sift` is taken. The command, the import and the repository stay `sift`.
 
@@ -148,15 +154,18 @@ Input is read as UTF-8, and the byte order mark that Excel writes is accepted. F
 
 | What | Result |
 |---|---|
-| Full suite | 111 tests pass |
+| Full suite | 115 tests pass |
 | Comparison with SQLite (`tests/test_differential.py`) | 200 seeded random queries, the same rows from both |
 | Memory | Tests assert the gap between a full sort and `--sort` with `--limit` |
 | Platforms | CI runs the tests on Linux and Windows, on Python 3.9 and 3.15, and lints with `ruff` |
 
-The count was run on Linux with Python 3.13 on 26 December 2026. One test needs `/dev/full` and is skipped without it. The SQLite comparison covers filtering, column selection and one grouped aggregate (`count`, `sum`, `avg`, `min`, `max`). It does not generate sorts or limits.
+The count was run on Linux with Python 3.13 on 27 December 2026. One test needs `/dev/full` and is skipped without it. The SQLite comparison covers filtering, column selection and one grouped aggregate (`count`, `sum`, `avg`, `min`, `max`). It does not generate sorts or limits.
+
+From a clone, inside an environment like the one above. `--group` needs pip 25.1 or newer:
 
 ```bash
-pip install --group dev
+python -m pip install --upgrade pip
+python -m pip install --group dev
 python -m pytest
 ```
 
