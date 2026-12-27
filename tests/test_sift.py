@@ -197,7 +197,10 @@ def test_cli_deeply_nested_json_is_a_message(tmp_path, capsys):
     f = tmp_path / "d.json"
     f.write_text("[" * 100_000, encoding="utf-8")
     assert main([str(f)]) == 1
-    assert "nested too deeply" in capsys.readouterr().err
+    # Up to 3.14 the parser runs out of stack. 3.15 does not, and reports the
+    # missing brackets instead. Either way it must be one line, not a traceback.
+    err = capsys.readouterr().err
+    assert err.startswith("sift: ") and err.count("\n") == 1
 
 
 def test_cli_without_a_file_or_a_pipe_does_not_wait(monkeypatch, capsys):
