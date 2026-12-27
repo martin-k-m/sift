@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
+import os
 import sys
 
 from . import __version__
@@ -25,6 +28,22 @@ aggregates:
 """
 
 
+def _row_count(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a whole number, got {text!r}") from None
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, got {n}")
+    return n
+
+
+def _discard_stdout() -> None:
+    """Stop the flush at exit from failing a second time on a dead stdout."""
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="sift",
@@ -38,7 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="filter, repeatable; all must hold")
     p.add_argument("--sort", metavar="COL", help="sort by a column")
     p.add_argument("--desc", action="store_true", help="sort descending")
-    p.add_argument("--limit", "-n", type=int, metavar="N",
+    p.add_argument("--limit", "-n", type=_row_count, metavar="N",
                    help="stop after N rows; with --sort, keep the top N without "
                         "holding the file")
     p.add_argument("--agg", "-a", action="append", default=[], metavar="EXPR",
@@ -78,6 +97,17 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
 
+    if args.agg:
+        given = {"--select": args.select, "--sort": args.sort, "--desc": args.desc,
+                 "--limit": args.limit is not None}
+        unused = [flag for flag, value in given.items() if value]
+        if unused:
+            print(f"sift: {', '.join(unused)} cannot be used with --agg", file=sys.stderr)
+            return 2
+    elif q.select and q.sort_by and q.sort_by not in q.select:
+        print(f"sift: --sort column {q.sort_by!r} must also be in --select", file=sys.stderr)
+        return 2
+
     fmt = sift_io.sniff(args.file, args.from_fmt)
 
     try:
@@ -92,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         rows = sift_io.read(stream, fmt)
         sift_io.write(run(rows, q), sys.stdout, args.to_fmt)
+        sys.stdout.flush()  # so a write failure is reported here, not at exit
     except QueryError as e:
         print(f"sift: {e}", file=sys.stderr)
         return 2
@@ -108,10 +139,14 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as e:
         print(f"sift: {e}", file=sys.stderr)
         return 1
-    except BrokenPipeError:
+    except OSError as e:
+        _discard_stdout()
         # `sift big.csv | head` closes the pipe early. That is the pipeline
-        # working, not a failure, so exit quietly.
-        return 0
+        # working, not a failure, so exit quietly. Windows says EINVAL.
+        if isinstance(e, BrokenPipeError) or (os.name == "nt" and e.errno == errno.EINVAL):
+            return 0
+        print(f"sift: {e.strerror or e}", file=sys.stderr)
+        return 1
     except KeyboardInterrupt:
         return 130
     finally:

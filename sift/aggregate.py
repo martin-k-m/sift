@@ -15,7 +15,7 @@ from typing import Any, Callable
 Reducer = Callable[[Sequence[Any]], Any]
 
 
-def numbers(values: Iterable[Any]) -> list[float]:
+def numbers(values: Iterable[Any]) -> list[int | float]:
     """The numeric subset of a column, with blanks and text skipped.
 
     Aggregating a column that is mostly numbers should not fail because one row
@@ -28,7 +28,7 @@ def numbers(values: Iterable[Any]) -> list[float]:
     for v in values:
         n = coerce(v)
         if isinstance(n, (int, float)) and not isinstance(n, bool):
-            out.append(float(n))
+            out.append(n)  # an int stays exact past 2**53
     return out
 
 
@@ -49,7 +49,7 @@ def percentile(values: Sequence[Any], q: float) -> float | None:
     if not nums:
         return None
     if len(nums) == 1:
-        return nums[0]
+        return float(nums[0])
     rank = (len(nums) - 1) * (q / 100)
     low = int(rank)
     high = min(low + 1, len(nums) - 1)
