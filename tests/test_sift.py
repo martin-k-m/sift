@@ -186,6 +186,30 @@ def test_cli_missing_file_is_a_message_not_a_stack(capsys):
     assert "definitely-not-here.csv" in capsys.readouterr().err
 
 
+def test_cli_bad_json_array_says_it_is_json(tmp_path, capsys):
+    f = tmp_path / "d.json"
+    f.write_text("", encoding="utf-8")
+    assert main([str(f)]) == 1
+    assert "line 1 is not valid JSON" in capsys.readouterr().err
+
+
+def test_cli_deeply_nested_json_is_a_message(tmp_path, capsys):
+    f = tmp_path / "d.json"
+    f.write_text("[" * 100_000, encoding="utf-8")
+    assert main([str(f)]) == 1
+    assert "nested too deeply" in capsys.readouterr().err
+
+
+def test_cli_without_a_file_or_a_pipe_does_not_wait(monkeypatch, capsys):
+    class Terminal(_io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr(sys, "stdin", Terminal())
+    assert main([]) == 2
+    assert "no input" in capsys.readouterr().err
+
+
 # --- percentiles, median, distinct, and several aggregates at once -----------
 
 

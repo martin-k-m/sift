@@ -24,6 +24,10 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   wrong output. Both are now errors.
 - A missing field matched regular expressions as the text `None`.
 - `sift ... | head` printed `Exception ignored` and exited 120.
+- Very deeply nested JSON printed a traceback.
+- An invalid `.json` file now says it is not valid JSON, and on which line.
+- `sift` with no file and nothing piped in waited silently. It now says so and
+  exits 2. Use `sift -` to type rows by hand.
 
 ### Changed
 - `--agg` with `--select`, `--sort`, `--desc` or `--limit`, and a negative

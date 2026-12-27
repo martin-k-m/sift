@@ -108,6 +108,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"sift: --sort column {q.sort_by!r} must also be in --select", file=sys.stderr)
         return 2
 
+    if args.file is None and sys.stdin.isatty():
+        # Otherwise sift sits silently waiting for rows to be typed.
+        print("sift: no input. Name a file or pipe rows in; see sift --help", file=sys.stderr)
+        return 2
+
     fmt = sift_io.sniff(args.file, args.from_fmt)
 
     try:
@@ -138,6 +143,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except ValueError as e:
         print(f"sift: {e}", file=sys.stderr)
+        return 1
+    except RecursionError:
+        print("sift: the input is nested too deeply to read", file=sys.stderr)
         return 1
     except OSError as e:
         _discard_stdout()
