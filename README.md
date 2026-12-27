@@ -140,7 +140,7 @@ Input is read as UTF-8, and the byte order mark that Excel writes is accepted. F
 
 **JSON values.** `true`, `false`, objects and lists keep their JSON spelling, so `--where 'ok = true'` works and converting to CSV writes `true`, not Python's `True`. A `null`, or a field a short CSV row does not have, is blank.
 
-**Broken input is an error, not a guess.** A quote that is never closed, a row with more fields than the header, and a header that repeats a name all stop the run with a message.
+**Broken input is an error, not a guess.** A quote that is never closed, text after a closing quote, a row with more fields than the header, and a header that repeats a name all stop the run with a message.
 
 **Exit codes.** `0` success, `1` an input or file problem, `2` a query that could not be understood.
 
@@ -148,7 +148,7 @@ Input is read as UTF-8, and the byte order mark that Excel writes is accepted. F
 
 | What | Result |
 |---|---|
-| Full suite | 109 tests pass |
+| Full suite | 111 tests pass |
 | Comparison with SQLite (`tests/test_differential.py`) | 200 seeded random queries, the same rows from both |
 | Memory | Tests assert the gap between a full sort and `--sort` with `--limit` |
 | Platforms | CI runs the tests on Linux and Windows, on Python 3.9 and 3.15, and lints with `ruff` |
@@ -172,6 +172,7 @@ python -m pytest
 - A value with a leading zero, such as `05`, is text, so `sum` and `avg` skip it.
 - An empty result writes nothing, not even a CSV header.
 - Values read from CSV are written to JSON as strings.
+- A stray quote at the start of a CSV field can be closed by a later quote. If a comma or a line end follows that later quote, the file is valid CSV and the lines between are read as one field, with no error.
 
 ## Related
 

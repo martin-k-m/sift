@@ -528,6 +528,22 @@ def test_an_unclosed_quote_is_an_error_not_one_long_field(tmp_path, capsys, cont
     assert "never closed" in err
 
 
+def test_a_stray_quote_that_a_later_quote_closes_is_an_error(tmp_path, capsys):
+    data = 'n,v\na,"5\nb,6\nc,7" pipe\nd,8\n'
+    rc, _, err = _cli(tmp_path, capsys, data, "--agg", "count()")
+    assert rc == 1
+    assert "line 2" in err and "expected after" in err
+
+
+def test_valid_quoting_is_still_read():
+    data = '"a,1",b\r\n"x, y","say ""hi"""\r\n"two\nlines",""\r\n12" pipe,"end"'
+    assert list(read(_io.StringIO(data, newline=""), "csv")) == [
+        {"a,1": "x, y", "b": 'say "hi"'},
+        {"a,1": "two\nlines", "b": ""},
+        {"a,1": '12" pipe', "b": "end"},
+    ]
+
+
 def test_a_quoted_last_field_without_a_final_newline_is_read(tmp_path, capsys):
     rc, out, _ = _cli(tmp_path, capsys, 'a,b\n1,"x\ny"', "--agg", "count()")
     assert (rc, out) == (0, ["count(*)", "1"])

@@ -9,6 +9,8 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - A misspelled column in `--agg` answered `0` or the row count. It is now an error.
 - A quote that was never closed swallowed the rest of the file into one field.
+- Text after a closing quote was joined onto the field, so a stray quote closed
+  by a later one could merge rows. It is now an error.
 - `nan`, `inf`, `12_34` and `-05` were read as numbers, so `name == Nan` matched
   nothing and one `nan` cell turned `avg` into `nan`.
 - `sum`, `min` and `max` rounded integers above 2**53. Over whole numbers they

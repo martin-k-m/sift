@@ -54,14 +54,16 @@ def read(stream: IO[str], fmt: str) -> Iterator[Row]:
             ended.append(True)
             yield from ()
 
-        reader = csv.DictReader(itertools.chain(stream, mark_end()))
+        # strict refuses text after a closing quote, which is what a stray quote
+        # looks like when a later quote closes it. It cannot catch one closed by
+        # a quote at the end of a field: that is valid CSV.
+        reader = csv.DictReader(itertools.chain(stream, mark_end()), strict=True)
         unclosed = "a quoted field is never closed"
+        start = 1
         try:
             names = reader.fieldnames
             if names is None:
                 return
-            if ended:
-                raise ValueError(f"the header: {unclosed}")
             seen: set[str] = set()
             for name in names:
                 if name and name in seen:
@@ -69,8 +71,6 @@ def read(stream: IO[str], fmt: str) -> Iterator[Row]:
                 seen.add(name)
             start = reader.line_num + 1
             for row in reader:
-                if ended:
-                    raise ValueError(f"line {start}: {unclosed}")
                 # DictReader files surplus fields under None. Trailing commas
                 # leave empty ones, which lose nothing when dropped.
                 if any(row.pop(None, ())):
@@ -79,9 +79,12 @@ def read(stream: IO[str], fmt: str) -> Iterator[Row]:
                 yield row
         except csv.Error as e:
             # _csv.Error is not a ValueError, so the CLI would let it out as
-            # a traceback. line_num is the last full line, so the bad row
-            # starts on the next one.
-            raise ValueError(f"line {reader.line_num + 1}: {e}") from None
+            # a traceback. start is the line the bad row begins on. With strict,
+            # a quote still open when the input runs out arrives here too.
+            if ended:
+                where = "the header" if start == 1 else f"line {start}"
+                raise ValueError(f"{where}: {unclosed}") from None
+            raise ValueError(f"line {start}: {e}") from None
     elif fmt in ("jsonl", "ndjson"):
         for n, line in enumerate(stream, 1):
             line = line.strip()
