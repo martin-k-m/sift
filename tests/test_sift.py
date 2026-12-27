@@ -1,5 +1,8 @@
 import io as _io
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -494,3 +497,193 @@ def test_a_header_with_no_rows_is_no_rows_not_an_error(tmp_path, capsys):
     f.write_text("a,b\n")
     assert main([str(f), "--where", "a > 1"]) == 0
     assert capsys.readouterr().out == ""
+
+
+# ── inputs that used to give a wrong answer, a false pass or a traceback ─────
+def _cli(tmp_path, capsys, content, *args, name="d.csv"):
+    f = tmp_path / name
+    f.write_bytes(content.encode())
+    rc = main([str(f), *args])
+    got = capsys.readouterr()
+    return rc, got.out.splitlines(), got.err
+
+
+@pytest.mark.parametrize("expr", ["sum(prise)", "count(prise)", "distinct(prise)", "max(prise)"])
+def test_a_misspelled_aggregate_column_is_an_error(tmp_path, capsys, expr):
+    rc, out, err = _cli(tmp_path, capsys, CSV, "--agg", expr)
+    assert (rc, out) == (2, [])
+    assert "no column 'prise'" in err
+
+
+def test_an_aggregate_column_that_only_some_rows_have_is_fine(tmp_path, capsys):
+    rc, out, _ = _cli(tmp_path, capsys, '{"a": 1}\n{"b": 2}\n', "--agg", "sum(b)",
+                      name="d.jsonl")
+    assert (rc, out) == (0, ["sum(b)", "2"])
+
+
+@pytest.mark.parametrize("content", ['a,b\n1,"x\n2,y\n3,z\n', 'a,"b\n1,2\n'])
+def test_an_unclosed_quote_is_an_error_not_one_long_field(tmp_path, capsys, content):
+    rc, _, err = _cli(tmp_path, capsys, content, "--agg", "count()")
+    assert rc == 1
+    assert "never closed" in err
+
+
+def test_a_stray_quote_that_a_later_quote_closes_is_an_error(tmp_path, capsys):
+    data = 'n,v\na,"5\nb,6\nc,7" pipe\nd,8\n'
+    rc, _, err = _cli(tmp_path, capsys, data, "--agg", "count()")
+    assert rc == 1
+    assert "line 2" in err and "expected after" in err
+
+
+def test_valid_quoting_is_still_read():
+    data = '"a,1",b\r\n"x, y","say ""hi"""\r\n"two\nlines",""\r\n12" pipe,"end"'
+    assert list(read(_io.StringIO(data, newline=""), "csv")) == [
+        {"a,1": "x, y", "b": 'say "hi"'},
+        {"a,1": "two\nlines", "b": ""},
+        {"a,1": '12" pipe', "b": "end"},
+    ]
+
+
+def test_a_quoted_last_field_without_a_final_newline_is_read(tmp_path, capsys):
+    rc, out, _ = _cli(tmp_path, capsys, 'a,b\n1,"x\ny"', "--agg", "count()")
+    assert (rc, out) == (0, ["count(*)", "1"])
+
+
+@pytest.mark.parametrize("word", ["Nan", "nan", "inf", "Infinity"])
+def test_words_that_float_accepts_are_text(tmp_path, capsys, word):
+    rc, out, _ = _cli(tmp_path, capsys, f"name\n{word}\nbob\n", "--where", f"name == {word}")
+    assert (rc, out) == (0, ["name", word])
+
+
+def test_nan_does_not_poison_aggregates_or_order(tmp_path, capsys):
+    data = "n\n3\nnan\n1\n2\n"
+    _, out, _ = _cli(tmp_path, capsys, data, "--agg", "avg(n)", "--agg", "median(n)")
+    assert out[1] == "2.0,2.0"
+    _, out, _ = _cli(tmp_path, capsys, data, "--sort", "n")
+    assert out[1:] == ["1", "2", "3", "nan"]
+
+
+@pytest.mark.parametrize("text", ["12_34", "-05"])
+def test_identifiers_are_not_read_as_numbers(text):
+    assert coerce(text) == text
+
+
+def test_large_integers_keep_every_digit(tmp_path, capsys):
+    data = "id\n9007199254740993\n9007199254740992\n"
+    _, out, _ = _cli(tmp_path, capsys, data, "--agg", "max(id)", "--agg", "sum(id)")
+    assert out[1] == "9007199254740993,18014398509481985"
+
+
+def test_json_booleans_can_be_filtered(tmp_path, capsys):
+    data = '{"id": 1, "ok": true}\n{"id": 2, "ok": false}\n'
+    for cond in ("ok = true", "ok == True", "ok != false"):
+        rc, out, _ = _cli(tmp_path, capsys, data, "--where", cond, "--select", "id",
+                          name="d.jsonl")
+        assert (rc, out) == (0, ["id", "1"]), cond
+
+
+def test_json_values_are_written_to_csv_as_json(tmp_path, capsys):
+    data = '{"ok": true, "tags": ["a"], "o": {"x": 1}, "n": null}\n'
+    _, out, _ = _cli(tmp_path, capsys, data, name="d.jsonl")
+    assert out == ["ok,tags,o,n", 'true,"[""a""]","{""x"": 1}",']
+
+
+def test_grouping_on_a_nested_value_does_not_crash(tmp_path, capsys):
+    data = '{"o": {"x": 1}}\n{"o": {"x": 1}}\n{"o": [2]}\n'
+    rc, out, _ = _cli(tmp_path, capsys, data, "--agg", "count()", "--group-by", "o",
+                      "--to", "jsonl", name="d.jsonl")
+    assert rc == 0
+    assert [json.loads(line) for line in out] == [
+        {"o": {"x": 1}, "count(*)": 2},
+        {"o": [2], "count(*)": 1},
+    ]
+
+
+def test_a_missing_field_is_blank_not_the_word_none(tmp_path, capsys):
+    rc, out, _ = _cli(tmp_path, capsys, "a,b\n1\n2,No\n", "--where", "b ~ No", "--select", "a")
+    assert (rc, out) == (0, ["a", "2"])
+
+
+def test_a_bad_regex_is_a_message_not_a_traceback(tmp_path, capsys):
+    rc, _, err = _cli(tmp_path, capsys, CSV, "--where", "name ~ [")
+    assert rc == 2
+    assert "bad regular expression" in err
+
+
+@pytest.mark.parametrize("cond", ["note ~ a=b", "note !~ z<>"])
+def test_a_regex_may_contain_comparison_characters(tmp_path, capsys, cond):
+    rc, out, _ = _cli(tmp_path, capsys, "note\na=b\n", "--where", cond)
+    assert (rc, out) == (0, ["note", "a=b"])
+
+
+def test_a_row_with_too_many_fields_is_an_error(tmp_path, capsys):
+    rc, _, err = _cli(tmp_path, capsys, "a,b\n1,2,3\n")
+    assert rc == 1
+    assert "line 2" in err and "more fields" in err
+
+
+def test_empty_trailing_fields_are_dropped(tmp_path, capsys):
+    rc, out, _ = _cli(tmp_path, capsys, "a,b\n1,2,,\n")
+    assert (rc, out) == (0, ["a,b", "1,2"])
+
+
+def test_a_repeated_header_name_is_an_error(tmp_path, capsys):
+    rc, out, err = _cli(tmp_path, capsys, "a,a,b\n1,2,3\n")
+    assert (rc, out) == (1, [])
+    assert "'a' twice" in err
+
+
+def test_csv_output_explains_a_late_column(tmp_path, capsys):
+    rc, _, err = _cli(tmp_path, capsys, '{"a": 1}\n{"a": 2, "c": 3}\n', name="d.jsonl")
+    assert rc == 1
+    assert "row 2" in err and "'c'" in err and "--to jsonl" in err
+
+
+def test_a_negative_limit_is_rejected(tmp_path, capsys):
+    with pytest.raises(SystemExit) as stop:
+        _cli(tmp_path, capsys, CSV, "--limit", "-1")
+    assert stop.value.code == 2
+    assert "0 or more" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "extra", [["--sort", "category"], ["--desc"], ["--limit", "1"], ["--select", "category"]]
+)
+def test_options_that_agg_cannot_apply_are_rejected(tmp_path, capsys, extra):
+    rc, out, err = _cli(tmp_path, capsys, CSV, "--agg", "count()", *extra)
+    assert (rc, out) == (2, [])
+    assert extra[0] in err
+
+
+def test_sorting_on_a_column_select_drops_says_why(tmp_path, capsys):
+    rc, _, err = _cli(tmp_path, capsys, CSV, "--select", "name", "--sort", "price")
+    assert rc == 2
+    assert "--select" in err and "no such column" not in err
+
+
+@pytest.mark.parametrize("rows", [3, 200_000])
+def test_a_closed_pipe_is_silent(tmp_path, rows):
+    # `sift big.csv | head -1`, without needing a shell or head. The small file
+    # fits the output buffer, so it only meets the closed pipe at the last flush.
+    f = tmp_path / "d.csv"
+    f.write_text("a\n" + "x\n" * rows)
+    p = subprocess.Popen(
+        [sys.executable, "-m", "sift", str(f)], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+    p.stdout.close()
+    err = p.stderr.read()
+    p.stderr.close()
+    assert (p.wait(), err) == (0, b"")
+
+
+@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="needs /dev/full")
+def test_a_full_disk_is_a_message(tmp_path):
+    f = tmp_path / "d.csv"
+    f.write_text(CSV)
+    with open("/dev/full", "w") as full:
+        p = subprocess.run(
+            [sys.executable, "-m", "sift", str(f)], stdout=full, stderr=subprocess.PIPE, text=True
+        )
+    assert p.returncode == 1
+    assert p.stderr.startswith("sift: ") and "Traceback" not in p.stderr
+    assert "Exception ignored" not in p.stderr

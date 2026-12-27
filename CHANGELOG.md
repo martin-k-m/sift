@@ -6,6 +6,29 @@ to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- A misspelled column in `--agg` answered `0` or the row count. It is now an error.
+- A quote that was never closed swallowed the rest of the file into one field.
+- Text after a closing quote was joined onto the field, so a stray quote closed
+  by a later one could merge rows. It is now an error.
+- `nan`, `inf`, `12_34` and `-05` were read as numbers, so `name == Nan` matched
+  nothing and one `nan` cell turned `avg` into `nan`.
+- `sum`, `min` and `max` rounded integers above 2**53. Over whole numbers they
+  now print `517`, not `517.0`.
+- JSON booleans could not be filtered, and CSV output wrote nested values and
+  booleans as Python text.
+- `--group-by` on an object or list, and an invalid regular expression, printed
+  a traceback.
+- A regular expression containing `=`, `<` or `>` was read as a comparison.
+- A CSV row with extra fields, or a header naming a column twice, silently gave
+  wrong output. Both are now errors.
+- A missing field matched regular expressions as the text `None`.
+- `sift ... | head` printed `Exception ignored` and exited 120.
+
+### Changed
+- `--agg` with `--select`, `--sort`, `--desc` or `--limit`, and a negative
+  `--limit`, are rejected. They used to be ignored or to return nothing.
+
 ## [0.3.0] - 2026-08-21
 
 Tagged, built and tested, but not published. `sift-query` is not on PyPI: the

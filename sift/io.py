@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import itertools
 import json
 import sys
 from collections.abc import Iterable, Iterator
@@ -44,18 +45,46 @@ def read(stream: IO[str], fmt: str) -> Iterator[Row]:
     if fmt == "csv":
         # DictReader gives the header as keys and skips it as a row, which is
         # the behaviour every query here assumes.
-        reader = csv.DictReader(stream)
-        while True:
-            try:
-                row = next(reader)
-            except StopIteration:
+        # The csv module returns a record as soon as its last line is read. One
+        # that arrives after the input has run out had a quote left open, and
+        # holds every line after that quote as a single field.
+        ended: list[bool] = []
+
+        def mark_end() -> Iterator[str]:
+            ended.append(True)
+            yield from ()
+
+        # strict refuses text after a closing quote, which is what a stray quote
+        # looks like when a later quote closes it. It cannot catch one closed by
+        # a quote at the end of a field: that is valid CSV.
+        reader = csv.DictReader(itertools.chain(stream, mark_end()), strict=True)
+        unclosed = "a quoted field is never closed"
+        start = 1
+        try:
+            names = reader.fieldnames
+            if names is None:
                 return
-            except csv.Error as e:
-                # _csv.Error is not a ValueError, so the CLI would let it out as
-                # a traceback. line_num is the last full line, so the bad row
-                # starts on the next one.
-                raise ValueError(f"line {reader.line_num + 1}: {e}") from None
-            yield row
+            seen: set[str] = set()
+            for name in names:
+                if name and name in seen:
+                    raise ValueError(f"the header has {name!r} twice; rename one column")
+                seen.add(name)
+            start = reader.line_num + 1
+            for row in reader:
+                # DictReader files surplus fields under None. Trailing commas
+                # leave empty ones, which lose nothing when dropped.
+                if any(row.pop(None, ())):
+                    raise ValueError(f"line {reader.line_num}: more fields than the header has")
+                start = reader.line_num + 1
+                yield row
+        except csv.Error as e:
+            # _csv.Error is not a ValueError, so the CLI would let it out as
+            # a traceback. start is the line the bad row begins on. With strict,
+            # a quote still open when the input runs out arrives here too.
+            if ended:
+                where = "the header" if start == 1 else f"line {start}"
+                raise ValueError(f"{where}: {unclosed}") from None
+            raise ValueError(f"line {start}: {e}") from None
     elif fmt in ("jsonl", "ndjson"):
         for n, line in enumerate(stream, 1):
             line = line.strip()
@@ -99,12 +128,22 @@ def write(rows: Iterable[Row], out: IO[str], fmt: str) -> int:
 
     writer: csv.DictWriter | None = None
     for row in rows:
+        row = {
+            k: json.dumps(v) if isinstance(v, (bool, dict, list)) else v for k, v in row.items()
+        }
         if writer is None:
             # The header comes from the first row, because a projection can
             # change the columns and the input header may no longer apply.
             writer = csv.DictWriter(out, fieldnames=list(row), lineterminator="\n")
             writer.writeheader()
-        writer.writerow(row)
+        try:
+            writer.writerow(row)
+        except ValueError:
+            late = ", ".join(repr(k) for k in row if k not in writer.fieldnames)
+            raise ValueError(
+                f"row {n + 1} has a column the first row does not ({late}). CSV needs one "
+                "set of columns; use --select or --to jsonl"
+            ) from None
         n += 1
     return n
 

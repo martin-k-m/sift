@@ -16,6 +16,7 @@ are where memory grows with input size.
 from __future__ import annotations
 
 import heapq
+import json
 import operator
 import re
 from collections.abc import Iterable, Iterator
@@ -59,7 +60,12 @@ def coerce(value: Any) -> Any:
     s = value.strip()
     if not s:
         return s
-    if len(s) > 1 and s[0] == "0" and s[1].isdigit():
+    digits = s.lstrip("+-")
+    if len(digits) > 1 and digits[0] == "0" and digits[1].isdigit():
+        return value
+    # int() and float() also accept "nan", "inf" and "12_34". In a data file
+    # those are a name and an identifier, not numbers.
+    if "_" in s or not any(c.isdigit() for c in s):
         return value
     try:
         return int(s)
@@ -69,6 +75,13 @@ def coerce(value: Any) -> Any:
         return float(s)
     except ValueError:
         return value
+
+
+def as_text(value: Any) -> Any:
+    """A JSON value as the data file spells it, not as Python prints it."""
+    if isinstance(value, (bool, dict, list)):
+        return json.dumps(value)
+    return value
 
 
 def sort_key(value: Any) -> tuple[int, Any, str]:
@@ -96,8 +109,12 @@ class Condition:
     def test(self, row: Row) -> bool:
         if self.column not in row:
             raise QueryError(f"no column {self.column!r}; found {', '.join(row) or 'none'}")
-        left = coerce(row[self.column])
+        left = coerce(as_text(row[self.column]))
         right = self.value
+        if left is None:  # JSON null, or a field a short CSV row never had
+            left = ""
+        if isinstance(row[self.column], bool) and str(right).lower() in ("true", "false"):
+            right = str(right).lower()
         fn = COMPARATORS[self.op]
         try:
             return fn(left, right)
@@ -123,7 +140,14 @@ class Query:
 
 
 def parse_condition(text: str) -> Condition:
-    for op in COMPARATORS:  # dict order: longest operators first
+    # A `~` that comes before any comparison starts a regex, and the pattern
+    # after it may hold `=`, `<` or `>`.
+    regex = re.search("!?~", text)
+    other = re.search("!=|[<>=]", text)
+    ops = list(COMPARATORS)  # dict order: longest operators first
+    if regex and (other is None or regex.start() < other.start()):
+        ops = [regex.group()]
+    for op in ops:
         if op in text:
             col, _, raw = text.partition(op)
             col, raw = col.strip(), raw.strip()
@@ -131,7 +155,13 @@ def parse_condition(text: str) -> Condition:
                 raise QueryError(f"missing column name in {text!r}")
             # `~` and `!~` are regex matches and their operand is always a
             # pattern, never a number, so they skip coercion.
-            return Condition(col, op, raw if op in REGEX_OPS else coerce(raw))
+            if op in REGEX_OPS:
+                try:
+                    re.compile(raw)
+                except re.error as e:
+                    raise QueryError(f"bad regular expression {raw!r}: {e}") from None
+                return Condition(col, op, raw)
+            return Condition(col, op, coerce(raw))
     raise QueryError(
         f"no comparison in {text!r}; expected one of {', '.join(COMPARATORS)}"
     )
@@ -154,6 +184,9 @@ def parse_aggregate(text: str) -> tuple[str, str]:
 def run(rows: Iterable[Row], q: Query) -> Iterator[Row]:
     """Apply a query to a stream of rows."""
     out: Iterable[Row] = rows
+
+    if q.aggregates:
+        out = _require_columns(out, [col for _, col in q.aggregates if col != "*"])
 
     if q.where:
         out = (r for r in out if all(c.test(r) for c in q.where))
@@ -200,6 +233,24 @@ def run(rows: Iterable[Row], q: Query) -> Iterator[Row]:
     yield from out
 
 
+def _require_columns(rows: Iterable[Row], cols: list[str]) -> Iterator[Row]:
+    """Pass rows through, then fail if a named column was in none of them.
+
+    Without this a misspelled `sum(prise)` answers 0 and looks like a result.
+    One row without the column is fine, because JSONL rows differ.
+    """
+    unseen = set(cols)
+    first: Row | None = None
+    for row in rows:
+        if unseen:
+            first = row if first is None else first
+            unseen.difference_update(row)
+        yield row
+    if unseen and first is not None:
+        missing = next(c for c in cols if c in unseen)
+        raise QueryError(f"no column {missing!r}; found {', '.join(first) or 'none'}")
+
+
 def _take(rows: Iterable[Row], n: int) -> Iterator[Row]:
     if n <= 0:
         return
@@ -233,14 +284,20 @@ def _aggregate(rows: Iterable[Row], q: Query) -> Iterator[Row]:
         yield summarize(list(rows))
         return
 
+    # Keyed by text for nested values, which cannot be dict keys. The first
+    # row of each group supplies the values that are written out.
     buckets: dict[tuple[Any, ...], list[Row]] = {}
     for r in rows:
         missing = [g for g in q.group_by if g not in r]
         if missing:
             raise QueryError(f"cannot group on {missing[0]!r}: no such column")
-        buckets.setdefault(tuple(r[g] for g in q.group_by), []).append(r)
+        key = tuple(
+            (type(r[g]), as_text(r[g])) if isinstance(r[g], (bool, dict, list)) else r[g]
+            for g in q.group_by
+        )
+        buckets.setdefault(key, []).append(r)
 
-    for key, bucket in buckets.items():
-        row: Row = dict(zip(q.group_by, key))
+    for bucket in buckets.values():
+        row: Row = {g: bucket[0][g] for g in q.group_by}
         row.update(summarize(bucket))
         yield row

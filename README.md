@@ -20,13 +20,46 @@ pip install git+https://github.com/martin-k-m/sift
 
 The distribution will be `sift-query` when it is published, because `sift` is taken. The command, the import and the repository stay `sift`.
 
+To try it, save this as `sales.csv`:
+
+```csv
+name,category,region,price
+Anvil,tool,north,220
+Ball,toy,south,12
+Atlas,book,north,45
+Drill,tool,south,130
+Kite,toy,north,18
+Almanac,book,south,110
+```
+
+Keep the rows over 100, two columns, highest price first:
+
+```console
+$ sift sales.csv --where "price > 100" --select name,price --sort price --desc
+name,price
+Anvil,220
+Drill,130
+Almanac,110
+```
+
+Count and add up the price in each region:
+
+```console
+$ sift sales.csv --agg "count()" --agg "sum(price)" --group-by region
+region,count(*),sum(price)
+north,3,283
+south,3,252
+```
+
+Other shapes of query:
+
 ```bash
-sift sales.csv --where "price > 100" --select name,price --sort price --desc
-sift sales.csv --agg "avg(price)" --agg "count()" --group-by category,region
 sift latency.csv --agg "p95(ms)" --agg "median(ms)" --group-by endpoint
 sift events.jsonl --where 'level == error' --limit 20 --to json
 cat sales.csv | sift --where "name ~ ^A" --select name
 ```
+
+Put quotes around a `--where` value that has spaces or `>` in it, so the shell passes it as one argument. `sift --help` lists every option.
 
 ## The clauses
 
@@ -89,10 +122,11 @@ The method and run times are in [benchmarks/RESULTS.md](benchmarks/RESULTS.md).
 
 **CSV has no types,** so a naive tool compares `"9" > "100"` as text and returns the wrong rows. sift reads a field as a number when it plainly is one. Two exceptions are deliberate:
 
-- **Leading zeros stay text.** `007` is far more often an identifier than the number seven.
+- **Leading zeros stay text.** `007` is far more often an identifier than the number seven, and so is `-05`.
+- **`nan`, `inf` and `12_34` stay text.** Python would read them as numbers. In a data file they are a name or an identifier.
 - **Mixed columns filter instead of failing.** `> 6` against `abc` is false, not an error.
 
-Aggregates skip blanks and values that are not numbers, so `avg(price)` over a column with one empty cell is the average of the rest.
+`sum`, `min`, `max`, `avg`, `median` and `pN` skip blanks and values that are not numbers, so `avg(price)` over a column with one empty cell is the average of the rest. `count(col)` counts every row, blank or not, and `distinct` counts a blank as a value. A column that no row has is an error.
 
 **Percentiles.** `pN(col)` takes any percentile, such as `p95`, `p99` or `p1`, and `median` is `p50`. There are at least nine definitions of a percentile and they disagree on small inputs. sift uses linear interpolation between ranks, the default in numpy and pandas and the method of Excel's `PERCENTILE`.
 
@@ -104,18 +138,22 @@ sift data.csv --to jsonl > data.jsonl
 
 Input is read as UTF-8, and the byte order mark that Excel writes is accepted. For other encodings use `--encoding cp1252` or `--encoding latin-1`. The error message says so when it happens. Piping into `head` closes the pipe early, and sift exits quietly.
 
+**JSON values.** `true`, `false`, objects and lists keep their JSON spelling, so `--where 'ok = true'` works and converting to CSV writes `true`, not Python's `True`. A `null`, or a field a short CSV row does not have, is blank.
+
+**Broken input is an error, not a guess.** A quote that is never closed, text after a closing quote, a row with more fields than the header, and a header that repeats a name all stop the run with a message.
+
 **Exit codes.** `0` success, `1` an input or file problem, `2` a query that could not be understood.
 
 ## How it was tested
 
 | What | Result |
 |---|---|
-| Full suite | 73 tests pass |
+| Full suite | 111 tests pass |
 | Comparison with SQLite (`tests/test_differential.py`) | 200 seeded random queries, the same rows from both |
 | Memory | Tests assert the gap between a full sort and `--sort` with `--limit` |
 | Platforms | CI runs the tests on Linux and Windows, on Python 3.9 and 3.15, and lints with `ruff` |
 
-The count was run on Linux with Python 3.13 at commit `b462fa2`. The SQLite comparison covers filtering, column selection and one grouped aggregate (`count`, `sum`, `avg`, `min`, `max`). It does not generate sorts or limits.
+The count was run on Linux with Python 3.13 on 26 December 2026. One test needs `/dev/full` and is skipped without it. The SQLite comparison covers filtering, column selection and one grouped aggregate (`count`, `sum`, `avg`, `min`, `max`). It does not generate sorts or limits.
 
 ```bash
 pip install --group dev
@@ -127,11 +165,14 @@ python -m pytest
 - One file at a time. There are no joins.
 - `--where` clauses are joined with AND. There is no OR.
 - `--sort` takes one column, and it must be one that `--select` keeps.
-- With `--agg`, the `--select`, `--sort`, `--desc` and `--limit` options are ignored without a warning.
-- A regular expression that contains `=`, `<` or `>` is read as a comparison and fails.
+- `--agg` cannot be combined with `--select`, `--sort`, `--desc` or `--limit`, so there is no "top three groups".
+- With JSONL, a row that lacks a column named in `--where`, `--select`, `--sort` or `--group-by` stops the run with an error.
+- CSV output takes its columns from the first row. A later JSONL row with a new key is an error.
+- A column name with spaces around it in the header cannot be named in a query.
 - A value with a leading zero, such as `05`, is text, so `sum` and `avg` skip it.
 - An empty result writes nothing, not even a CSV header.
 - Values read from CSV are written to JSON as strings.
+- A stray quote at the start of a CSV field can be closed by a later quote. If a comma or a line end follows that later quote, the file is valid CSV and the lines between are read as one field, with no error.
 
 ## Related
 
